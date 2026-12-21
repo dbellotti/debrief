@@ -182,8 +182,8 @@ const CLOUD_FETCH_DELAY = 500;
 
 // Shared cloud conversation sync loop. Uses localMirror so SSH archives get a
 // local working copy synced back after fetching. Returns "synced", "skipped",
-// "error" (nothing fetched), or "partial" (auth expired after some fetches).
-async function syncConversations(archiveDir, dryRun, { label, dir, credential, list, get, id, title, isUpToDate }) {
+// "error" (nothing fetched), or "partial" (some conversations still missing).
+export async function syncConversations(archiveDir, dryRun, { label, dir, credential, list, get, id, title, isUpToDate }) {
   console.log(`=== ${label} ===`);
 
   let conversations;
@@ -192,9 +192,10 @@ async function syncConversations(archiveDir, dryRun, { label, dir, credential, l
   } catch (e) {
     if (e.name === "AuthError") {
       console.warn(`  Warning: ${credential} expired or invalid. Skipping cloud sync.`);
-      return "error";
+    } else {
+      console.warn(`  Warning: could not list conversations: ${e.message}. Skipping cloud sync.`);
     }
-    throw e;
+    return "error";
   }
 
   const subdir = `cloud/${dir}`;
@@ -205,7 +206,8 @@ async function syncConversations(archiveDir, dryRun, { label, dir, credential, l
 
     let fetched = 0;
     let skipped = 0;
-    let authExpired = false;
+    let failed = 0;
+    let stopped = false;
     for (const conv of conversations) {
       const destPath = join(cloudDir, `${id(conv)}.json`);
       // Check if we already have this conversation and it's unchanged
@@ -237,9 +239,16 @@ async function syncConversations(archiveDir, dryRun, { label, dir, credential, l
       } catch (e) {
         if (e.name === "AuthError") {
           console.warn(`  Warning: ${credential} expired mid-sync.`);
-          authExpired = true;
+          stopped = true;
           break;
         }
+        // The client already retried; further requests would only prolong the limit.
+        if (e.status === 429) {
+          console.warn("  Warning: rate limited. The next collect will continue from here.");
+          stopped = true;
+          break;
+        }
+        failed++;
         console.warn(`  Warning: failed to fetch ${id(conv)}: ${e.message}`);
       }
     }
@@ -250,7 +259,7 @@ async function syncConversations(archiveDir, dryRun, { label, dir, credential, l
 
     console.log(`  ${fetched} fetched, ${skipped} up-to-date (${conversations.length} total)`);
     console.log("");
-    if (authExpired) return fetched > 0 ? "partial" : "error";
+    if (stopped || failed) return fetched > 0 ? "partial" : "error";
     return fetched > 0 ? "synced" : "skipped";
   } finally {
     await mirror.cleanup();
