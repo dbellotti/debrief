@@ -29,8 +29,10 @@ async function loadSettings() {
   if (!existsSync(SETTINGS_PATH)) return {};
   try {
     return JSON.parse(await readFile(SETTINGS_PATH, "utf-8"));
-  } catch {
-    return {};
+  } catch (e) {
+    // Never fall back to {}: saving would wipe the user's settings.
+    console.error(`Could not read ${SETTINGS_PATH}: ${e.message}`);
+    process.exit(1);
   }
 }
 

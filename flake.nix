@@ -132,6 +132,16 @@
                 );
             }
 
+            {
+              # After claudeSeedConfig (ignored if undefined): a settings.json
+              # created here first would stop a seed-if-missing step from running.
+              home.activation.debriefConnect =
+                lib.hm.dag.entryAfter [ "writeBoundary" "claudeSeedConfig" ] ''
+                  run ${cfg.package}/bin/debrief connect \
+                    || echo "debrief: could not install the Claude Code SessionEnd hook" >&2
+                '';
+            }
+
             (lib.mkIf (cfg.git.remote != null) {
               home.activation.debriefSetup =
                 lib.hm.dag.entryAfter [ "writeBoundary" ] ''
