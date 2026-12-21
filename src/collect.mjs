@@ -292,6 +292,14 @@ function toEpochSec(v) {
   return Number.isNaN(ms) ? null : Math.floor(ms / 1000);
 }
 
+// The list endpoint often reports an earlier update_time than the conversation
+// itself, so a saved copy is current unless the list shows something newer.
+export function isOpenAiUpToDate(existing, conv) {
+  const saved = toEpochSec(existing.update_time);
+  const listed = toEpochSec(conv.update_time);
+  return saved !== null && listed !== null && saved >= listed;
+}
+
 async function syncOpenAi(auth, archiveDir, dryRun) {
   if (!auth?.openai?.accessToken) {
     return "skipped";
@@ -305,10 +313,7 @@ async function syncOpenAi(auth, archiveDir, dryRun) {
     get: (convId) => client.getConversation(convId),
     id: (c) => c.id,
     title: (c) => c.title,
-    isUpToDate: (existing, conv) => {
-      const a = toEpochSec(existing.update_time);
-      return a !== null && a === toEpochSec(conv.update_time);
-    },
+    isUpToDate: isOpenAiUpToDate,
   });
 }
 
