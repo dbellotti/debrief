@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { syncConversations } from "../src/collect.mjs";
+import { isOpenAiUpToDate, syncConversations } from "../src/collect.mjs";
 
 let dir, origXdg;
 
@@ -58,5 +58,21 @@ describe("syncConversations", () => {
 
   it("returns an error instead of throwing when listing fails", async () => {
     assert.equal(await sync({ list: async () => { throw httpError(429); } }), "error");
+  });
+});
+
+describe("isOpenAiUpToDate", () => {
+  const listed = { update_time: "2025-06-01T10:00:00.500Z" };
+  const at = Date.parse("2025-06-01T10:00:00Z") / 1000;
+
+  it("accepts a saved copy as new as, or newer than, the listing", () => {
+    assert.equal(isOpenAiUpToDate({ update_time: at + 0.9 }, listed), true);
+    assert.equal(isOpenAiUpToDate({ update_time: at + 15 }, listed), true);
+  });
+
+  it("refetches when the listing is newer or a time is missing", () => {
+    assert.equal(isOpenAiUpToDate({ update_time: at - 60 }, listed), false);
+    assert.equal(isOpenAiUpToDate({}, listed), false);
+    assert.equal(isOpenAiUpToDate({ update_time: at }, {}), false);
   });
 });
