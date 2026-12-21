@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert";
-import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -20,24 +20,32 @@ import {
 // 2026-07-08 is a Wednesday
 const END = new Date(2026, 6, 8);
 
-test("buildDailyTotals groups sessions by local day and sums tokens", () => {
+test("buildDailyTotals counts sessions on their start day and tokens on the day used", () => {
   const day1 = new Date(2026, 0, 15, 9).toISOString();
   const day1b = new Date(2026, 0, 15, 22).toISOString();
   const day2 = new Date(2026, 0, 16, 12).toISOString();
   const byDate = buildDailyTotals([
-    { startTime: day1, totalTokens: 100 },
-    { startTime: day1b, totalTokens: 50 },
-    { startTime: day2, totalTokens: 7 },
+    { startTime: day1, usage: [{ timestamp: day1, tokens: 100 }, { timestamp: day2, tokens: 7 }] },
+    { startTime: day1b, usage: [{ timestamp: day1b, tokens: 50 }] },
   ]);
   const k1 = localDateKey(new Date(day1));
   const k2 = localDateKey(new Date(day2));
   assert.deepStrictEqual(byDate[k1], { sessions: 2, tokens: 150 });
-  assert.deepStrictEqual(byDate[k2], { sessions: 1, tokens: 7 });
+  assert.deepStrictEqual(byDate[k2], { sessions: 0, tokens: 7 });
+});
+
+test("buildDailyTotals counts usage repeated across transcripts once", () => {
+  const t = new Date(2026, 0, 15, 9).toISOString();
+  const byDate = buildDailyTotals([
+    { startTime: t, usage: [{ id: "m1", timestamp: t, tokens: 100 }] },
+    { startTime: t, usage: [{ id: "m1", timestamp: t, tokens: 100 }, { id: "m2", timestamp: t, tokens: 5 }] },
+  ]);
+  assert.deepStrictEqual(byDate[localDateKey(new Date(t))], { sessions: 2, tokens: 105 });
 });
 
 test("buildDailyTotals exposes only sessions and tokens", () => {
   const byDate = buildDailyTotals([
-    { startTime: new Date(2026, 0, 15).toISOString(), totalTokens: 5, project: "secret-client", machine: "workhost" },
+    { startTime: new Date(2026, 0, 15).toISOString(), usage: [], project: "secret-client", machine: "workhost" },
   ]);
   for (const day of Object.values(byDate)) {
     assert.deepStrictEqual(Object.keys(day).sort(), ["sessions", "tokens"]);
@@ -268,11 +276,11 @@ test("renderCard adds a headline strip and freshness stamp", () => {
   assert.ok(svg.includes(`${days[0]} – ${days[days.length - 1]}`), "window date range");
 });
 
-test("renderCard gives every nonzero cell a native title, zero cells none", () => {
+test("renderCard gives every active cell a native title, empty cells none", () => {
   const byDate = { [localDateKey(END)]: { sessions: 2, tokens: 1000 } };
   const svg = renderCard({ byDate, endDate: END });
   const titles = svg.match(/<title>/g) || [];
-  assert.strictEqual(titles.length, 1, "one title per nonzero cell");
+  assert.strictEqual(titles.length, 1, "one title per active cell");
   assert.ok(
     svg.includes(`<title>${localDateKey(END)}: 2 sessions, 1000 tokens</title>`),
     "title carries date, session count, token count",
@@ -284,4 +292,33 @@ test("renderCard gives every nonzero cell a native title, zero cells none", () =
   assert.ok(svg1.includes("1 session,"), "singular 'session' for a single-session day");
   // still self-contained
   assert.ok(!svg.includes("<script") && !/href|url\(|@import/.test(svg));
+});
+
+test("renderCard shades chat-only days faintly and omits zero counts from titles", () => {
+  const chatDay = localDateKey(END), carryDay = localDateKey(new Date(2026, 6, 7));
+  const svg = renderCard({
+    byDate: { [chatDay]: { sessions: 2, tokens: 0 }, [carryDay]: { sessions: 0, tokens: 50 } },
+    endDate: END,
+  });
+  assert.ok(svg.includes(`fill="#e0e7ff"><title>${chatDay}: 2 sessions</title>`));
+  assert.ok(svg.includes(`<title>${carryDay}: 50 tokens</title>`));
+  assert.ok(svg.includes("2 active days"));
+});
+
+test("run counts subagent tokens without counting subagents as sessions", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "debrief-sub-"));
+  const prev = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = join(dir, "cfg");
+  t.after(async () => {
+    if (prev === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = prev;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const project = join(dir, "machines", "host", "claude", "projects", "p");
+  await mkdir(join(project, "s1", "subagents"), { recursive: true });
+  const line = (id, n) => JSON.stringify({ type: "assistant", timestamp: new Date().toISOString(), message: { id, usage: { output_tokens: n } } });
+  await writeFile(join(project, "s1.jsonl"), line("a", 100));
+  await writeFile(join(project, "s1", "subagents", "agent-1.jsonl"), line("b", 23));
+  const output = join(dir, "card.svg");
+  await run({ archive: dir, output });
+  assert.ok((await readFile(output, "utf-8")).includes(">1 sessions · 123 tokens"));
 });

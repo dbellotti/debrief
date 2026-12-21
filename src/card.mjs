@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { withArchive } from "./archive.mjs";
 import { loadSessionFiles } from "./sessions.mjs";
-import { parse } from "./parsers/registry.mjs";
+import { parse, usage } from "./parsers/registry.mjs";
 
 // Public usage card: a contribution-style heatmap SVG for embedding outside
 // the archive (e.g. a GitHub profile README). This renderer is narrow by
@@ -15,8 +15,8 @@ const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-s
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
 const PALETTES = {
-  light: { levels: ["#ebedf0", "#c7d2fe", "#818cf8", "#4f46e5", "#312e81"], label: "#59636e" },
-  dark: { levels: ["#161b22", "#1e1b4b", "#3730a3", "#6366f1", "#a5b4fc"], label: "#8b949e" },
+  light: { levels: ["#ebedf0", "#c7d2fe", "#818cf8", "#4f46e5", "#312e81"], chat: "#e0e7ff", label: "#59636e" },
+  dark: { levels: ["#161b22", "#1e1b4b", "#3730a3", "#6366f1", "#a5b4fc"], chat: "#1a1b36", label: "#8b949e" },
 };
 
 export function localDateKey(d) {
@@ -24,14 +24,27 @@ export function localDateKey(d) {
   return `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-/** Reduce parsed sessions to per-day totals. Reads only startTime and totalTokens. */
-export function buildDailyTotals(sessions) {
+/** Keep only what the card may use. Subagent transcripts add tokens, not sessions. */
+function toRecord(tuple) {
+  return { startTime: tuple.subagent ? null : parse(tuple).startTime, usage: usage(tuple) };
+}
+
+/**
+ * Reduce { startTime, usage } records to per-day totals. A session counts on
+ * the day it started; tokens count on the day they were used. Usage repeated
+ * across transcripts (e.g. a resumed session) is counted once, by id.
+ */
+export function buildDailyTotals(records) {
   const byDate = {};
-  for (const s of sessions) {
-    const dk = localDateKey(new Date(s.startTime));
-    byDate[dk] = byDate[dk] || { sessions: 0, tokens: 0 };
-    byDate[dk].sessions++;
-    byDate[dk].tokens += s.totalTokens || 0;
+  const day = t => (byDate[localDateKey(new Date(t))] ||= { sessions: 0, tokens: 0 });
+  const seen = new Set();
+  for (const { startTime, usage } of records) {
+    if (startTime) day(startTime).sessions++;
+    for (const { id, timestamp, tokens } of usage) {
+      if (!timestamp || !tokens || (id && seen.has(id))) continue;
+      if (id) seen.add(id);
+      day(timestamp).tokens += tokens;
+    }
   }
   return byDate;
 }
@@ -82,7 +95,7 @@ export function windowStats(byDate, dayKeys) {
   const active = [];
   for (const dk of dayKeys) {
     const d = byDate[dk];
-    if (d && d.sessions > 0) { sessions += d.sessions; tokens += d.tokens; active.push(dk); }
+    if (d) { sessions += d.sessions; tokens += d.tokens; active.push(dk); }
   }
   return {
     sessions, tokens,
@@ -156,10 +169,12 @@ export function renderCard({ byDate, endDate, theme = "light" }) {
       const d = byDate[dk];
       const tokens = d?.tokens || 0;
       const level = levelFor(tokens, thresholds);
-      const rect = `<rect x="${LEFT + col * PITCH}" y="${TOP + row * PITCH}" width="${CELL}" height="${CELL}" rx="2" fill="${palette.levels[level]}"`;
-      if (tokens > 0) {
+      const fill = d && !tokens ? palette.chat : palette.levels[level];
+      const rect = `<rect x="${LEFT + col * PITCH}" y="${TOP + row * PITCH}" width="${CELL}" height="${CELL}" rx="2" fill="${fill}"`;
+      if (d) {
         const s = d.sessions;
-        parts.push(`${rect}><title>${dk}: ${s} session${s === 1 ? "" : "s"}, ${d.tokens} tokens</title></rect>`);
+        const detail = [s && `${s} session${s === 1 ? "" : "s"}`, tokens && `${tokens} tokens`].filter(Boolean).join(", ");
+        parts.push(`${rect}><title>${dk}: ${detail}</title></rect>`);
       } else {
         parts.push(`${rect}/>`);
       }
@@ -178,9 +193,9 @@ export function renderCard({ byDate, endDate, theme = "light" }) {
 
 export async function run(opts) {
   await withArchive(opts.archive, ["machines", "cloud"], async ({ localPath }) => {
-    const tuples = await loadSessionFiles(localPath);
-    const sessions = tuples.map(t => { try { return parse(t); } catch { return null; } }).filter(s => s && s.startTime);
-    const byDate = buildDailyTotals(sessions);
+    const tuples = await loadSessionFiles(localPath, { subagents: true });
+    const records = tuples.map(t => { try { return toRecord(t); } catch { return null; } }).filter(Boolean);
+    const byDate = buildDailyTotals(records);
     const endDate = new Date();
 
     // -o writes only the light variant to an exact path (backward compat).

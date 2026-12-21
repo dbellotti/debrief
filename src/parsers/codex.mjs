@@ -1,5 +1,20 @@
 import { idFromFilename } from "./common.mjs";
 
+// Token usage per turn (for card). Codex logs a running session total, so each
+// entry is the increase over the highest total seen so far.
+export function codexUsage(lines) {
+  const usage = [];
+  let peak = 0;
+  for (const line of lines) {
+    if (line.type !== "event_msg" || line.payload?.type !== "token_count") continue;
+    const total = line.payload.info?.total_token_usage?.total_tokens || 0;
+    if (total <= peak) continue;
+    usage.push({ timestamp: line.timestamp, tokens: total - peak });
+    peak = total;
+  }
+  return usage;
+}
+
 // Quantitative parse (for report)
 export function parseCodexSession(lines, machine) {
   const meta = lines.find(l => l.type === "session_meta");

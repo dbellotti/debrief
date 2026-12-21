@@ -1,5 +1,23 @@
 import { idFromFilename } from "./common.mjs";
 
+// Claude Code writes one line per content block, each repeating the message's
+// usage so far. Keep only the last usage line of each message.
+function usageLines(lines) {
+  const byId = new Map();
+  for (const line of lines) {
+    if (line.message?.usage) byId.set(line.message.id ?? line, line);
+  }
+  return [...byId.values()];
+}
+
+// Token usage per message (for card)
+export function claudeUsage(lines) {
+  return usageLines(lines).map(({ timestamp, message: { id, usage: u } }) => ({
+    id, timestamp,
+    tokens: (u.input_tokens||0) + (u.output_tokens||0) + (u.cache_read_input_tokens||0) + (u.cache_creation_input_tokens||0),
+  }));
+}
+
 // Quantitative parse (for report)
 export function parseClaudeSession(lines, machine) {
   const first = lines[0] || {};
@@ -17,13 +35,15 @@ export function parseClaudeSession(lines, machine) {
   const durationMin = startTime && endTime ? (endTime - startTime) / 60000 : 0;
   for (const line of lines) {
     if (line.message?.model) model = line.message.model;
-    if (line.message?.usage) { const u = line.message.usage; inputTokens += u.input_tokens||0; outputTokens += u.output_tokens||0; cacheRead += u.cache_read_input_tokens||0; cacheCreation += u.cache_creation_input_tokens||0; }
     if (line.type === "user" && !line.isMeta) userMsgCount++;
     if (line.type === "assistant") {
       assistantMsgCount++;
       const content = line.message?.content;
       if (Array.isArray(content)) for (const b of content) if (b.type === "tool_use") { const n = b.name||"unknown"; tools[n] = (tools[n]||0)+1; }
     }
+  }
+  for (const { message: { usage: u } } of usageLines(lines)) {
+    inputTokens += u.input_tokens||0; outputTokens += u.output_tokens||0; cacheRead += u.cache_read_input_tokens||0; cacheCreation += u.cache_creation_input_tokens||0;
   }
   const totalTokens = inputTokens + outputTokens + cacheRead + cacheCreation;
   return { id, machine, provider: "claude", project, model, cliVersion: version, startTime: startTime?.toISOString()||null, endTime: endTime?.toISOString()||null, durationMin, totalTokens, inputTokens, outputTokens, reasoningTokens: 0, cachedTokens: cacheRead + cacheCreation, tools, userMsgCount, agentMsgCount: assistantMsgCount, eventCount: lines.length };

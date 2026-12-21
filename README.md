@@ -156,7 +156,9 @@ debrief card -o card.svg       # only the light variant, exact path
 ```
 
 The card shows the trailing 12 months. Cell color encodes tokens per day,
-bucketed into quartile bands over your active days; hovering a cell shows
+bucketed into quartile bands; days with only web chats, which have no token
+data, get a faint shade. Subagent tokens are included. Days follow the local
+timezone, so set `TZ` when running in CI. Hovering a cell shows
 its date, session count, and token count. A headline strip beneath the
 grid carries totals (sessions, tokens, active days, longest streak) and
 an `updated YYYY-MM-DD` stamp so staleness is visible at a glance.
