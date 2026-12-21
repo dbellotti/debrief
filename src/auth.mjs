@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir, chmod } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
@@ -21,10 +21,12 @@ export async function loadAuth() {
   }
 }
 
-async function saveAuth(fields) {
+export async function saveAuth(fields) {
   const existing = (await loadAuth()) || {};
   await mkdir(dirname(AUTH_PATH), { recursive: true });
-  await writeFile(AUTH_PATH, JSON.stringify({ ...existing, ...fields }, null, 2) + "\n", "utf-8");
+  // `mode` only applies when the file is created, so tighten existing files first.
+  if (existsSync(AUTH_PATH)) await chmod(AUTH_PATH, 0o600);
+  await writeFile(AUTH_PATH, JSON.stringify({ ...existing, ...fields }, null, 2) + "\n", { encoding: "utf-8", mode: 0o600 });
 }
 
 export async function run(flags = {}) {
