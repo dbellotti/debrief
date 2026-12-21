@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { parseCodexSession, condenseCodex } from "../../src/parsers/codex.mjs";
+import { parseCodexSession, condenseCodex, codexUsage } from "../../src/parsers/codex.mjs";
 
 // Realistic JSONL lines matching codex session format
 const LINES = [
@@ -110,6 +110,16 @@ describe("parseCodexSession", () => {
     assert.equal(s.model, "");
     assert.equal(s.totalTokens, 0);
     assert.deepEqual(s.tools, {});
+  });
+});
+
+describe("codexUsage", () => {
+  it("turns the running total into per-turn increases", () => {
+    const line = (timestamp, total_tokens) => ({ type: "event_msg", timestamp, payload: { type: "token_count", info: { total_token_usage: { total_tokens } } } });
+    assert.deepEqual(codexUsage([line("t1", 100), line("t2", 100), line("t3", 250)]), [
+      { timestamp: "t1", tokens: 100 },
+      { timestamp: "t3", tokens: 150 },
+    ]);
   });
 });
 

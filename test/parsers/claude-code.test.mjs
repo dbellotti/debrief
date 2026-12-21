@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { parseClaudeSession, condenseClaude } from "../../src/parsers/claude-code.mjs";
+import { parseClaudeSession, condenseClaude, claudeUsage } from "../../src/parsers/claude-code.mjs";
 
 // Realistic JSONL lines matching claude-code session format
 const LINES = [
@@ -113,6 +113,16 @@ describe("parseClaudeSession", () => {
     const s = parseClaudeSession(lines, "host");
 
     assert.equal(s.userMsgCount, 1);
+  });
+});
+
+describe("repeated usage lines", () => {
+  const line = (id, output_tokens) => ({ type: "assistant", timestamp: "2025-06-01T10:00:00.000Z", message: { id, usage: { input_tokens: 10, output_tokens } } });
+  const lines = [line("m1", 1), line("m1", 5), line("m2", 3)];
+
+  it("counts each message once, using its last usage", () => {
+    assert.equal(parseClaudeSession(lines, "host").totalTokens, 28);
+    assert.deepEqual(claudeUsage(lines).map(u => [u.id, u.tokens]), [["m1", 15], ["m2", 13]]);
   });
 });
 

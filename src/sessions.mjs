@@ -6,6 +6,8 @@ import { listJsonl, parseJsonlLines } from "./parsers/common.mjs";
 /**
  * Load raw session data from an archive directory.
  * Returns array of { provider, filepath, raw, machine } tuples.
+ * Subagent transcripts are skipped unless filters.subagents is set, in which
+ * case their tuples carry subagent: true.
  * Callers apply their own transform (parse or condense) to each tuple.
  */
 export async function loadSessionFiles(archiveDir, filters = {}) {
@@ -40,10 +42,11 @@ export async function loadSessionFiles(archiveDir, filters = {}) {
       const claudeProjects = join(machineRoot, "claude", "projects");
       if (existsSync(claudeProjects)) {
         for (const f of await listJsonl(claudeProjects)) {
-          if (f.includes("/subagents/")) continue;
+          const subagent = f.includes("/subagents/");
+          if (subagent && !filters.subagents) continue;
           try {
             const lines = parseJsonlLines(await readFile(f, "utf-8"));
-            if (lines.length) results.push({ provider: "claude", filepath: f, raw: lines, machine });
+            if (lines.length) results.push({ provider: "claude", filepath: f, raw: lines, machine, ...(subagent && { subagent }) });
           } catch {}
         }
       }
