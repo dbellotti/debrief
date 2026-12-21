@@ -51,7 +51,7 @@ programs.debrief = {
 };
 ```
 
-On `home-manager switch`, this puts `debrief` on PATH, writes `~/.config/debrief/config.json`, and clones the git remote if it doesn't exist yet. To update, run `nix flake update debrief` in your dotfiles repo and rebuild.
+On `home-manager switch`, this puts `debrief` on PATH, writes `~/.config/debrief/config.json`, installs the Claude Code SessionEnd hook in `~/.claude/settings.json`, and clones the git remote if it doesn't exist yet. To update, run `nix flake update debrief` in your dotfiles repo and rebuild.
 
 ## Quick start
 
