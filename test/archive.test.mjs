@@ -1,9 +1,10 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { withArchive } from "../src/archive.mjs";
+import { gitCommitAndPush, gitPull, withArchive } from "../src/archive.mjs";
 
 let tmpDir;
 let origXdg;
@@ -58,5 +59,56 @@ describe("withArchive", () => {
     });
 
     assert.equal(result, false);
+  });
+});
+
+describe("git archive while the system shuts down", () => {
+  let archive, remote, origPath;
+  const git = (...args) => execFileSync("git", args, { encoding: "utf-8", stdio: "pipe" }).trim();
+
+  // Puts a systemctl on PATH that reports the given system state.
+  async function fakeSystemState(state) {
+    const bin = join(tmpDir, "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "systemctl"), `#!/bin/sh\necho ${state}\n[ ${state} = running ]\n`, { mode: 0o755 });
+    process.env.PATH = `${bin}:${origPath}`;
+  }
+
+  beforeEach(async () => {
+    origPath = process.env.PATH;
+    remote = join(tmpDir, "remote.git");
+    archive = join(tmpDir, "archive");
+    git("init", "-q", "--bare", "-b", "main", remote);
+    git("init", "-q", "-b", "main", archive);
+    git("-C", archive, "config", "user.name", "Test");
+    git("-C", archive, "config", "user.email", "test@example.com");
+    git("-C", archive, "remote", "add", "origin", remote);
+    await writeFile(join(archive, "first"), "1");
+  });
+
+  afterEach(() => { process.env.PATH = origPath; });
+
+  it("commits without pushing, and the next collect pushes both commits", async () => {
+    await fakeSystemState("stopping");
+    await gitPull(archive);
+    assert.equal(await gitCommitAndPush(archive, "first"), true);
+    assert.equal(git("-C", archive, "log", "--format=%s"), "first");
+    assert.equal(git("-C", remote, "for-each-ref"), "");
+
+    await fakeSystemState("running");
+    await writeFile(join(archive, "second"), "2");
+    assert.equal(await gitCommitAndPush(archive, "second"), true);
+    assert.equal(git("-C", remote, "log", "--format=%s", "main"), "second\nfirst");
+  });
+
+  it("pushes where there is no systemctl", async () => {
+    const gitBin = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).trim();
+    const bin = join(tmpDir, "only-git");
+    await mkdir(bin);
+    await symlink(gitBin, join(bin, "git"));
+    process.env.PATH = bin;
+    assert.equal(await gitCommitAndPush(archive, "first"), true);
+    process.env.PATH = origPath;
+    assert.equal(git("-C", remote, "log", "--format=%s", "main"), "first");
   });
 });

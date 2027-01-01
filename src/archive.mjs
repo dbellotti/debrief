@@ -12,7 +12,20 @@ export function getArchiveType(archivePath) {
   return "local";
 }
 
+// Claude Code runs our SessionEnd hook when a shutdown closes it, and the
+// network goes away moments later. Git would then hang and hold up the
+// shutdown until systemd kills it, 90 seconds later.
+async function isShuttingDown() {
+  try {
+    await execFileAsync("systemctl", ["is-system-running"]);
+    return false;
+  } catch (e) {
+    return e.stdout?.trim() === "stopping";
+  }
+}
+
 export async function gitPull(archivePath) {
+  if (await isShuttingDown()) return;
   try {
     const { stdout } = await execFileAsync("git", ["-C", archivePath, "remote"]);
     if (!stdout.trim()) return;
@@ -32,6 +45,11 @@ export async function gitCommitAndPush(archivePath, message) {
 
     await execFileAsync("git", ["-C", archivePath, "add", "-A"]);
     await execFileAsync("git", ["-C", archivePath, "commit", "-m", message]);
+
+    if (await isShuttingDown()) {
+      console.log("System is shutting down: committed locally, the next collect pushes it.");
+      return true;
+    }
 
     try {
       const { stdout: remote } = await execFileAsync("git", ["-C", archivePath, "remote"]);
